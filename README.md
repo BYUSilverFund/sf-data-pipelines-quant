@@ -303,6 +303,9 @@ does not use ticker matching.
 
 ### Quant query tables
 
+For current development fundamentals access, supported columns, units, and
+query examples, see the [fundamentals table reference](docs/fundamentals_table.md).
+
 The query tables are derived, yearly Parquet files in the selected pipeline
 environment. Development is the initial target. The builder reads only a
 completed Compustat collection and its immutable archived report versions. It
