@@ -26,6 +26,7 @@ QUERY_PROVENANCE_COLUMNS = (
     "compustat_efffrom", "compustat_effthru", "barra_start_date", "barra_end_date",
     "source_snapshot_id", "source_report_path", "source_balance_sheet_path",
     "source_income_statement_path", "source_cash_flow_path", "source_capital_metrics_path",
+    "source_archive_path", "source_archive_layout",
     "source_field_definitions_json", "materialization_id",
 )
 

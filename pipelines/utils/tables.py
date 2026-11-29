@@ -14,10 +14,11 @@ class Table:
         name: str,
         schema: dict[str, pl.DataType],
         ids=list[str],
+        base_path: str | None = None,
     ) -> None:
         load_dotenv(override=True)
         root = os.getenv("ROOT")
-        self._base_path = f"{root}/groups/grp_quant/database/{database.value}"
+        self._base_path = base_path or f"{root}/groups/grp_quant/database/{database.value}"
 
         self._name = name
         self._schema = schema
@@ -167,6 +168,23 @@ class Table:
 class Database:
     def __init__(self, database_name: DatabaseName):
         self._database_name = database_name
+        from pathlib import Path
+        import json
+
+        load_dotenv(override=True)
+        root = os.getenv("FUNDAMENTALS_DATABASE_ROOT")
+        if root is None:
+            root = f"{os.getenv('ROOT')}/groups/grp_quant/database/{database_name.value}"
+        self._database_root = Path(root).resolve()
+        self._fundamentals_root = self._database_root
+        if database_name == DatabaseName.DEVELOPMENT:
+            pointer = self._database_root / "fundamentals_scope.json"
+            if pointer.is_file():
+                payload = json.loads(pointer.read_text())
+                target = Path(payload["active_scope"])
+                self._fundamentals_root = (
+                    (self._database_root / target).resolve() if not target.is_absolute() else target.resolve()
+                )
 
     @property
     def database_name(self) -> DatabaseName:
@@ -493,6 +511,7 @@ class Database:
             name="fundamentals_annual",
             schema=fundamentals_table_schema("annual"),
             ids=fundamentals_table_keys("annual"),
+            base_path=str(self._fundamentals_root),
         )
 
     @property
@@ -502,6 +521,7 @@ class Database:
             name="fundamentals_quarterly",
             schema=fundamentals_table_schema("quarterly"),
             ids=fundamentals_table_keys("quarterly"),
+            base_path=str(self._fundamentals_root),
         )
 
     def fundamentals_quarterly_resolved_table(self, scope_id: str) -> Table:
@@ -516,6 +536,7 @@ class Database:
             name=f"fundamentals_quarterly_resolved_{scope_id[:16]}",
             schema=fundamentals_table_schema("quarterly") | RESOLVED_COLUMNS,
             ids=fundamentals_table_keys("quarterly"),
+            base_path=str(self._fundamentals_root),
         )
 
     @property

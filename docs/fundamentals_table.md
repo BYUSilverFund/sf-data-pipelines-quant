@@ -4,6 +4,53 @@ This reference describes the derived Compustat fundamentals tables built by `pip
 
 The materializer uses the validated `INDL` / `C` / `D` / `STD` series. Annual and quarterly rows are stored separately. See `pipelines/utils/fundamentals_schema.py` for the canonical field names and Polars types.
 
+## Current development availability
+
+The active development scope currently contains **27,196 annual rows** and
+**114,137 quarterly rows**. The resolved quarterly view also has **114,137
+rows** and retains the same quarterly source keys. Current development query
+tables are available now. The historical-version reconciliation is still
+running; current-table availability does not mean the older archive has been
+fully reconciled.
+
+The active build uses the Compustat/Barra membership snapshot dated
+**2026-08-31**. This is a current-vintage dataset, not a historical-universe or
+point-in-time dataset. Mapping and current company/security metadata can
+reflect information unavailable at an earlier report date. `rdq` is the
+Compustat report date, not an SEC filing/publication timestamp.
+
+Only reviewed SEC fills may populate a null quarterly `oancfy`. The active
+development scope has no approved SEC fills: unapproved, unresolved, or
+rejected candidates remain null, and original Compustat values are retained.
+Do not interpret a null as zero.
+
+Research and production fundamentals have **not** been activated. These
+instructions read `development` only. The `sf_quant.data` package does not yet
+expose fundamentals; this document does not add or promise such an API.
+
+> **Reader-code dependency:** these `Database` examples use the development
+> scope routing and table-root support in the pending `pipelines/utils/tables.py`
+> changes in this checkout. That reader code has not been pushed with this
+> documentation. Another quant needs that code change in their checkout before
+> these examples can access the active development scope. Documentation alone
+> does not enable access.
+
+## Compact source layout
+
+The compact Compustat archive stores each report under its fiscal year and
+GVKEY:
+
+```text
+<compact-root>/<fiscal-year>/gvkey_<GVKEY>/annual.parquet
+<compact-root>/<fiscal-year>/gvkey_<GVKEY>/q1.parquet
+<compact-root>/<fiscal-year>/gvkey_<GVKEY>/q2.parquet
+<compact-root>/<fiscal-year>/gvkey_<GVKEY>/q3.parquet
+<compact-root>/<fiscal-year>/gvkey_<GVKEY>/q4.parquet
+```
+
+The query tables are derived Parquet tables; use `Database` below rather than
+reading archive partitions directly for ordinary research queries.
+
 ## Columns shared by both tables
 
 | Column(s) | Polars type | Meaning |
@@ -109,6 +156,15 @@ The descriptions below apply to both frequencies. A quarterly name ending in `q`
 
 For quarterly cash flow/dividend/investing fields ending in `y` (for example `oancfy`, `capxy`, `dltisy`), the source field is year-to-date. The table retains those source values; use care when comparing them to discrete-quarter income statement values.
 
+Monetary statement values are in **millions of the row's `currency`**. EPS
+and dividend-per-share fields are in reported currency per share. Share-count
+fields are in millions of shares. Balance-sheet values are period-end
+amounts; income-statement values are period-duration amounts; quarterly
+cash-flow fields ending in `y` are fiscal year-to-date amounts. The tables
+retain source nulls: missing, unavailable, or inapplicable values are not
+filled with zero. The materialized coverage is the fields listed above for
+`INDL/C/D/STD`; it is not every Compustat item or format.
+
 ## Resolved quarterly table
 
 `fundamentals_quarterly_resolved_<scope>` is an immutable development view
@@ -153,6 +209,59 @@ db = Database(DatabaseName.DEVELOPMENT)
 annual = db.fundamentals_annual_table.read().collect()
 quarterly = db.fundamentals_quarterly_table.read().collect()
 ```
+
+For `development`, each `Database` instance reads `fundamentals_scope.json` once
+and routes annual, quarterly, and resolved fundamentals through that active
+scope. Other tables, including assets and Barra tables, keep their existing
+database paths. To read the active resolved quarterly table:
+
+```python
+import json
+from pathlib import Path
+
+active_root = Path(db.fundamentals_quarterly_table._base_path)
+resolved_manifest_path = next(active_root.glob("fundamentals_quarterly_resolved_*/manifest.json"))
+scope_id = json.loads(resolved_manifest_path.read_text())["scope_id"]
+resolved_quarterly = db.fundamentals_quarterly_resolved_table(scope_id).read()
+```
+
+`read()` returns a lazy Polars frame. Filter before collecting bounded rows;
+the supported identifiers are `barrid`, `gvkey`, and `datadate` (a Polars
+`Date`):
+
+```python
+from datetime import date
+import polars as pl
+
+one_barra_id = quarterly.filter(pl.col("barrid") == "USA06Z1")
+one_company = quarterly.filter(pl.col("gvkey") == "178157")
+one_report_date = quarterly.filter(pl.col("datadate") == date(2016, 3, 31))
+
+sample = (
+    resolved_quarterly
+    .filter(
+        (pl.col("barrid") == "USA06Z1")
+        & (pl.col("gvkey") == "178157")
+        & (pl.col("datadate") == date(2016, 3, 31))
+    )
+    .select("barrid", "gvkey", "datadate", "fyearq", "fqtr", "currency",
+            "oancfy", "original_oancfy", "resolved_oancfy", "selected_source")
+    .collect()
+)
+```
+
+`barrid` and `gvkey` are strings; keep leading zeros in GVKEYs. Filters can
+return multiple rows when distinct fiscal identities or mappings exist;
+retain `fyear` or `fyearq`/`fqtr`, `fyr`, and mapping fields rather than
+assuming one row per company/date.
+
+The normal development refresh is submitted with
+`sbatch scripts/refresh_development_fundamentals.sh`. It collects and audits
+the compact archive layout, builds query tables under the active fundamentals
+scope, and writes the resolved table under that same scope. Configure
+`FUNDAMENTALS_ACCEPTANCE_CUTOFF` with an explicit timezone-aware cutoff before
+submission; WRDS credentials must also be available through the project
+environment or `~/.pgpass`.
 
 Example: inspect available columns, then get a stock's annual history:
 
